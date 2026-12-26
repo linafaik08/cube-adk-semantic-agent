@@ -1,0 +1,24 @@
+cubes:
+  - name: order_items
+    sql_table: thelook_frozen.order_items
+    public: false # Users query the views, not the cubes.
+
+    joins:
+      - name: users
+        sql: "{CUBE}.user_id = {users.id}"
+        relationship: many_to_one
+
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+
+    measures:
+      - name: revenue
+        description: Total sales in US dollars. Cancelled and returned items are not included.
+        sql: sale_price
+        type: sum
+        format: currency
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"

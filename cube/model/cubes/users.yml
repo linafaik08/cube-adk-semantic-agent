@@ -1,0 +1,15 @@
+cubes:
+  - name: users
+    sql_table: thelook_frozen.users
+    public: false # Users query the views, not the cubes.
+
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+
+      - name: country
+        description: Country of the customer.
+        sql: country
+        type: string

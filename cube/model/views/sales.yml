@@ -1,0 +1,22 @@
+views:
+  - name: sales
+    description: Sales results by country.
+
+    cubes:
+      - join_path: order_items
+        includes: [revenue]
+      - join_path: order_items.users
+        includes: [country]
+
+    # Cube denies access to all groups that are not in this list.
+    access_policy:
+      - group: finance
+        row_level:
+          allow_all: true
+
+      - group: country_manager
+        row_level:
+          filters:
+            - member: country
+              operator: equals
+              values: ["{ userAttributes.country }"]

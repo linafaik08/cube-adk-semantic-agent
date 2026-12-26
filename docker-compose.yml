@@ -1,0 +1,58 @@
+# Two profiles:
+#   dev       Playground on http://localhost:4000. Cube does not check tokens.
+#   governed  Cube checks tokens. Use this profile for all access tests.
+
+x-cube: &cube
+  image: cubejs/cube:v1.8.47
+  volumes:
+    - ./cube:/cube/conf
+    - ./credentials/cube:/credentials:ro
+
+x-cube-environment: &cube-environment
+  CUBEJS_DB_TYPE: bigquery
+  CUBEJS_DB_BQ_PROJECT_ID: ${GCP_PROJECT_ID}
+  # Cube only reads BigQuery. It does not need write access.
+  CUBEJS_DB_BQ_READ_ONLY: "true"
+  GOOGLE_APPLICATION_CREDENTIALS: /credentials/adc.json
+  CUBEJS_API_SECRET: ${CUBEJS_API_SECRET}
+
+services:
+  cube_dev:
+    <<: *cube
+    profiles: [dev]
+    ports: ["127.0.0.1:4000:4000"]
+    environment:
+      <<: *cube-environment
+      CUBEJS_DEV_MODE: "true"
+
+  cube_api:
+    <<: *cube
+    profiles: [governed]
+    ports: ["127.0.0.1:4000:4000"]
+    environment:
+      <<: *cube-environment
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_CUBESTORE_HOST: cubestore
+    depends_on: [cubestore]
+
+  # This service builds the pre-aggregations. The API service only reads them.
+  cube_refresh_worker:
+    <<: *cube
+    profiles: [governed]
+    environment:
+      <<: *cube-environment
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_REFRESH_WORKER: "true"
+      CUBEJS_CUBESTORE_HOST: cubestore
+    depends_on: [cubestore]
+
+  cubestore:
+    image: cubejs/cubestore:v1.8.47
+    profiles: [governed]
+    environment:
+      CUBESTORE_REMOTE_DIR: /cube/data
+    volumes:
+      - cubestore_data:/cube/data
+
+volumes:
+  cubestore_data:

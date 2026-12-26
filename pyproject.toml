@@ -1,0 +1,26 @@
+[project]
+name = "cube-adk-semantic-agent"
+version = "0.1.0"
+description = "A governed semantic layer with Cube and BigQuery, and a Google ADK agent that uses it."
+requires-python = ">=3.11"
+dependencies = [
+    "google-adk>=2.17.0",
+    "httpx>=0.27.0",
+    "pyjwt>=2.8.0",
+    "python-dotenv>=1.0.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0.0", "pyyaml>=6.0.0"]
+
+[tool.setuptools]
+packages = ["shared"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["agents"]
+markers = ["bigquery: needs access to the thelook_frozen dataset"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
