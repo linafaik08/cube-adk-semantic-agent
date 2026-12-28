@@ -32,6 +32,74 @@ def test_country_manager_sees_only_france():
     assert "France" in sql
 
 
+def load(user_id: str, query: dict) -> dict:
+    """Run a query as one user and return the full response."""
+    return call_cube("load", create_token(user_id), query)
+
+
+# The "sql" endpoint does not check hidden measures, so these tests use "load".
+@pytest.mark.bigquery
+@pytest.mark.parametrize("measure", ["profit", "profit_margin"])
+@pytest.mark.parametrize("view", ["sales", "customers"])
+@pytest.mark.parametrize(
+    ("user_id", "allowed"),
+    [
+        ("finance_director", True),
+        ("support_agent", False),
+        ("france_manager", False),
+        ("no_group", False),
+    ],
+)
+def test_only_finance_sees_profit(user_id, allowed, view, measure):
+    result = load(user_id, {"measures": [f"{view}.{measure}"]})
+    if allowed:
+        assert "error" not in result
+    else:
+        assert "hidden member" in result["error"]
+
+
+@pytest.mark.bigquery
+@pytest.mark.parametrize(
+    ("user_id", "masked"),
+    [("finance_director", True), ("france_manager", True), ("support_agent", False)],
+)
+def test_only_support_sees_emails(user_id, masked):
+    query = {"dimensions": ["customers.customer_id", "customers.email"], "limit": 20}
+    rows = load(user_id, query)["data"]
+    assert len(rows) == 20
+    for row in rows:
+        assert (row["customers.email"] == "***") == masked
+        assert masked or "@" in row["customers.email"]
+
+
+@pytest.mark.bigquery
+def test_filter_does_not_reveal_a_masked_email():
+    query = {"dimensions": ["customers.customer_id", "customers.email"], "limit": 1}
+    email = load("support_agent", query)["data"][0]["customers.email"]
+    email_filter = {"member": "customers.email", "operator": "equals", "values": [email]}
+    search = {"dimensions": ["customers.customer_id"], "filters": [email_filter]}
+    assert load("support_agent", search)["data"]
+    assert load("finance_director", search)["data"] == []
+
+
+@pytest.mark.bigquery
+def test_access_rules_apply_to_the_pre_aggregation():
+    finance = load("finance_director", REVENUE_BY_COUNTRY)
+    france = load("france_manager", REVENUE_BY_COUNTRY)
+    assert finance["usedPreAggregations"] and france["usedPreAggregations"]
+    assert len(finance["data"]) > 1
+    assert [row["sales.country"] for row in france["data"]] == ["France"]
+    assert "hidden member" in load("no_group", REVENUE_BY_COUNTRY)["error"]
+
+
+@pytest.mark.bigquery
+@pytest.mark.parametrize("view", ["sales", "customers"])
+def test_country_manager_gets_only_french_rows(view):
+    query = {"measures": [f"{view}.revenue"], "dimensions": [f"{view}.country"]}
+    rows = load("france_manager", query)["data"]
+    assert [row[f"{view}.country"] for row in rows] == ["France"]
+
+
 def test_user_without_group_gets_no_data():
     result = call_cube("sql", create_token("no_group"), REVENUE_BY_COUNTRY)
     # Cube returns an error, or it adds a condition that is always false.

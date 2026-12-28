@@ -17,3 +17,7 @@ __pycache__/
 .adk/
 
 .DS_Store
+evals/results/
+
+# Article draft
+article/

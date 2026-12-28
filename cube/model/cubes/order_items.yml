@@ -8,11 +8,25 @@ cubes:
         sql: "{CUBE}.user_id = {users.id}"
         relationship: many_to_one
 
+      - name: products
+        sql: "{CUBE}.product_id = {products.id}"
+        relationship: many_to_one
+
     dimensions:
       - name: id
         sql: id
         type: number
         primary_key: true
+
+      - name: created_at
+        description: Date and time of the sale. The source is the table order_items.
+        sql: created_at
+        type: time
+
+    # A segment is a filter with a name. The measures below use the same rule.
+    segments:
+      - name: valid_sales
+        sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
 
     measures:
       - name: revenue
@@ -21,4 +35,61 @@ cubes:
         type: sum
         format: currency
         filters:
-          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+          - sql: "{valid_sales}"
+
+      - name: order_count
+        description: Number of orders. Cancelled and returned orders are not included.
+        sql: order_id
+        type: count_distinct
+        filters:
+          - sql: "{valid_sales}"
+
+      - name: average_order_value
+        description: Revenue divided by the number of orders, in US dollars.
+        sql: "{revenue} / NULLIF({order_count}, 0)"
+        type: number
+        format: currency
+
+      - name: profit
+        description: Revenue minus the cost of the products, in US dollars.
+        sql: "{CUBE}.sale_price - {products.cost}"
+        type: sum
+        format: currency
+        filters:
+          - sql: "{valid_sales}"
+
+      - name: profit_margin
+        description: Profit divided by revenue. The value 0.5 means 50%.
+        sql: "{profit} / NULLIF({revenue}, 0)"
+        type: number
+        format: percent
+
+      - name: returned_items
+        sql: id
+        type: count
+        public: false
+        filters:
+          - sql: "{CUBE}.status = 'Returned'"
+
+      - name: delivered_items
+        sql: id
+        type: count
+        public: false
+        filters:
+          - sql: "{CUBE}.status IN ('Complete', 'Returned')"
+
+      - name: return_rate
+        description: Returned items divided by delivered items. Delivered items have the status "Complete" or "Returned". The value 0.1 means 10%.
+        sql: "{returned_items} / NULLIF({delivered_items}, 0)"
+        type: number
+        format: percent
+
+    # Cube stores this small summary. It then answers without a BigQuery query.
+    pre_aggregations:
+      - name: daily_revenue
+        measures: [revenue]
+        dimensions: [users.country, products.category]
+        time_dimension: created_at
+        granularity: day
+        refresh_key:
+          every: 1 day

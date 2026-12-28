@@ -1,0 +1,47 @@
+views:
+  - name: customers
+    description: Sales results for each customer.
+    meta:
+      ai_context: >
+        Use this view for questions about customers.
+        The "best" customers have the highest revenue.
+        Always include customer_id when you list customers.
+        Two customers can have the same email.
+
+    cubes:
+      - join_path: order_items
+        includes: [revenue, order_count, profit, profit_margin]
+      - join_path: order_items.users
+        includes:
+          - name: id
+            alias: customer_id
+          - country
+          - email
+
+    # Cube denies access to all groups that are not in this list.
+    # A member in member_masking only is masked. A member in no list is refused.
+    access_policy:
+      - group: finance
+        member_level:
+          excludes: [email]
+        member_masking:
+          includes: [email]
+        row_level:
+          allow_all: true
+
+      - group: support
+        member_level:
+          excludes: [profit, profit_margin]
+        row_level:
+          allow_all: true
+
+      - group: country_manager
+        member_level:
+          excludes: [profit, profit_margin, email]
+        member_masking:
+          includes: [email]
+        row_level:
+          filters:
+            - member: country
+              operator: equals
+              values: ["{ userAttributes.country }"]

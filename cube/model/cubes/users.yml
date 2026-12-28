@@ -5,11 +5,19 @@ cubes:
 
     dimensions:
       - name: id
+        description: Number that identifies the customer.
         sql: id
         type: number
         primary_key: true
 
+      # The source has two names for Spain. This rule merges them.
       - name: country
-        description: Country of the customer.
-        sql: country
+        description: Country of the customer. The values "España" and "Spain" are the same country.
+        sql: "CASE WHEN {CUBE}.country = 'España' THEN 'Spain' ELSE {CUBE}.country END"
         type: string
+
+      - name: email
+        description: Email address of the customer. This is personal data.
+        sql: email
+        type: string
+        mask: "'***'" # Users without access see this value.

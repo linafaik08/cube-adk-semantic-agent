@@ -19,6 +19,7 @@ USERS = {
         "groups": ["country_manager"],
         "userAttributes": {"country": "France"},
     },
+    "support_agent": {"groups": ["support"], "userAttributes": {}},
     "no_group": {"groups": [], "userAttributes": {}},
 }
 
@@ -32,6 +33,26 @@ def create_token(user_id: str) -> str:
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
     payload = {"cubeCloud": USERS[user_id], "exp": expires_at}
     return jwt.encode(payload, os.environ["CUBEJS_API_SECRET"], algorithm="HS256")
+
+
+def describe_access(user_id: str) -> str:
+    """Return a short note that tells which data the user can see.
+
+    Cube applies the access rules, but its response does not tell about them.
+    Keep this text the same as the access policies in cube/model/views.
+    """
+    user = USERS[user_id]
+    if "finance" in user["groups"]:
+        return "The user can see all countries. Customer emails are hidden."
+    if "support" in user["groups"]:
+        return "The user can see all countries. Profit data is hidden."
+    if "country_manager" in user["groups"]:
+        country = user["userAttributes"]["country"]
+        return (
+            f"Results are limited to {country}. "
+            "Profit data and customer emails are hidden."
+        )
+    return "The user has no access to the data."
 
 
 def call_cube(endpoint: str, token: str, query: dict | None = None) -> dict:

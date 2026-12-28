@@ -1,0 +1,30 @@
+cubes:
+  - name: products
+    sql_table: thelook_frozen.products
+    public: false # Users query the views, not the cubes.
+
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+
+      - name: category
+        description: Product category, for example "Jeans".
+        sql: category
+        type: string
+
+      - name: brand
+        description: Product brand.
+        sql: brand
+        type: string
+
+      - name: department
+        description: Product department. The value is "Men" or "Women".
+        sql: department
+        type: string
+
+      - name: cost
+        description: Cost of one product in US dollars.
+        sql: cost
+        type: number
