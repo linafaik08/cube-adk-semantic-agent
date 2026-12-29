@@ -173,10 +173,10 @@ async def main() -> None:
 
     output = EVALS / "results" / f"{options.part}.json"
     output.parent.mkdir(exist_ok=True)
-    # Keep the saved answers of the agents that are not in this run.
+    # Keep the saved answers of the agents and questions that are not in this run.
     saved = json.loads(output.read_text()) if output.exists() else []
-    names = [agent.name for agent in agents]
-    saved = [result for result in saved if result["agent"] not in names]
+    replaced = {(result["agent"], result["id"]) for result in results}
+    saved = [result for result in saved if (result["agent"], result["id"]) not in replaced]
     output.write_text(json.dumps(saved + results, indent=2, ensure_ascii=False, default=str))
     for agent in agents:
         for case in cases:

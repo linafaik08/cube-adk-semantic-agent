@@ -1,164 +1,229 @@
-# A Governed Semantic Layer with Cube, BigQuery and Google ADK
+# Text-to-SQL, Context or Semantic Layer: An Implementation Guide with Cube and Google ADK
+**Building and Evaluating a Governed AI Analytics Agent with BigQuery**
 
 - Author: [Lina Faik](https://www.linkedin.com/in/lina-faik/)
 - Series: [The AI Practitioner](https://aipractitioner.substack.com/)
 - Creation date: December 2026
+- Last update: December 2026
 
 ## Objective
 
-Two teams calculate the revenue. One team includes cancelled orders, the other does not.
-The two numbers are different. An AI agent that writes its own SQL can add a third number.
+Generating valid SQL is only part of building a reliable AI analytics agent. The harder challenge is ensuring that it applies consistent business definitions, respects access permissions, and communicates the scope of its answers.
 
-This repo shows a solution: a **semantic layer**. You write each definition and each access
-rule one time, in [Cube](https://cube.dev). An AI agent then asks Cube for "revenue by country".
-Cube writes the SQL, applies the access rules and returns the result.
+This repository explores how a **semantic layer** addresses these challenges. It implements a governed analytics agent using [Cube](https://cube.dev/), Google BigQuery and Google's [Agent Development Kit (ADK)](https://google.github.io/adk-docs/), then compares it with two Text-to-SQL configurations.
 
-**One question, four answers.** Four users ask the agent: *"Who are our 5 best customers, with
-their email and their profit?"*
+The comparison investigates three practical questions:
 
-| User | Customers | Email | Profit |
-|---|---|---|---|
-| Finance director | All countries | `***` | Visible |
-| Support agent | All countries | Visible | Refused |
-| France manager | France only | `***` | Refused |
-| User without a group | Refused | Refused | Refused |
+- Does providing business definitions improve the accuracy of Text-to-SQL agents?
+- What changes when metric calculations and access policies are enforced outside the LLM?
+- How does a semantic layer affect accuracy, latency, token consumption and query coverage?
 
-The access rules are in Cube, not in the prompt. A user cannot change them with a message.
+For the theoretical foundations, see [Beyond Text-to-SQL: Semantic Layers for AI Agents Explained](https://aipractitioner.substack.com/p/beyond-text-to-sql-semantic-layers) on The AI Practitioner.
 
-## How it works
+## Project Description
+
+### Architecture
+
+Three agent configurations use the same Gemini model and the same BigQuery dataset:
+
+| Agent | Context available to the LLM | Query execution |
+| --- | --- | --- |
+| **Baseline Text-to-SQL Agent** (`sql_agent_no_definitions`) | Database schema | LLM generates SQL against BigQuery |
+| **Context-Enriched Text-to-SQL Agent** (`sql_agent`) | Schema and business definitions extracted from Cube | LLM generates SQL against BigQuery |
+| **Semantic Layer Agent** (`semantic_agent`) | Measures, dimensions and descriptions discovered through Cube | Cube generates SQL and enforces business definitions and access policies |
 
 ```mermaid
 flowchart TB
-    user["User"] --> session["ADK session<br/>contains the user identity"]
-
-    subgraph adk["Google ADK agents"]
-        semantic["semantic_agent<br/>selects measures"]
-        sqlagent["sql_agent<br/>writes its own SQL"]
-    end
-
-    subgraph cube["Cube Core (Docker)"]
-        auth["Check the token<br/>and find the group"]
-        policy["Access rules<br/>rows, columns, masks"]
-        model["Definitions<br/>views and cubes"]
-        store[("Cube Store<br/>daily summary")]
-    end
-
-    bigquery[("BigQuery<br/>thelook_frozen")]
-
-    session --> semantic
-    session --> sqlagent
-    semantic -->|"question + signed token"| auth
-    auth --> policy --> model
-    model -->|"summary available"| store
-    model -->|"generated SQL"| bigquery
-    bigquery -->|"refresh worker"| store
-    sqlagent -->|"SQL, no Cube rules"| bigquery
+    glossary["Shared business definitions from Cube"]
+    schema["BigQuery schema"] --> baseline["Baseline Text-to-SQL Agent"]
+    schema --> enriched["Context-Enriched Text-to-SQL Agent"]
+    glossary --> enriched
+    glossary --> meta["Semantic metadata — /meta"]
+    meta --> semantic["Semantic Layer Agent"]
+    baseline -->|LLM-generated SQL| tools["ADK BigQueryToolset"]
+    enriched -->|LLM-generated SQL| tools
+    semantic -->|"Semantic query + signed JWT"| cube["Cube Core: measures, joins, access policies"]
+    tools --> bq[("BigQuery — thelook_frozen")]
+    cube -->|Generated SQL when needed| bq
+    cube --> store[("Cube Store — pre-aggregations")]
+    style glossary fill:#eaf6f0,stroke:#83b79e,color:#21664a
+    style cube fill:#f5f2fb,stroke:#b4a2d9,color:#6550a5
 ```
 
-1. The session contains the user identity. The model cannot see or change it.
-2. The tool creates a signed token with the group and the country of the user.
-3. The model selects measures and dimensions, for example `sales.revenue` by `sales.country`.
-4. Cube checks the token, applies the access rules and writes the SQL.
-5. The agent gives the result and tells the user about the limits.
+The semantic agent exposes two custom ADK tools: `list_metrics` discovers authorized metadata through Cube's `/meta` API, and `query_metrics` retrieves data through `/load`. The user identity comes from ADK session state rather than a model-generated tool argument.
 
-`sql_agent` is only for comparison. It has the same definitions, but it writes its own SQL.
+### Data
 
-## Cube words
+The project uses [TheLook eCommerce](https://console.cloud.google.com/marketplace/product/bigquery-public-data/thelook-ecommerce), a public synthetic retail dataset available in BigQuery. Four tables (`orders`, `order_items`, `users` and `products`) are copied into a dedicated dataset, `thelook_frozen`, to keep the data stable across evaluation runs.
 
-| Word | Meaning | Example |
-|---|---|---|
-| Cube | The description of one table | `order_items` |
-| Measure | A number that Cube calculates | `revenue` |
-| Dimension | A property to group or filter the data | `country` |
-| View | The measures and dimensions that users can query | `sales`, `customers` |
-| Access policy | Who can see which rows and columns | France only |
-| Pre-aggregation | A summary that Cube calculates in advance | revenue for each day |
+The Cube model defines reusable business metrics such as revenue, average order value, profit, profit margin and return rate. For example, revenue excludes cancelled and returned items, and the country dimension normalizes different spellings of Spain.
 
-## Where to find each part
+### Data governance
 
-Read the files in this order:
+The semantic layer combines **role-based access control (RBAC)**, **attribute-based access control (ABAC)**, and data masking. Four simulated users illustrate how the same question can produce different authorized results.
 
-| Step | File | Content |
-|---|---|---|
-| 1 | [`cube/model/cubes/order_items.yml`](cube/model/cubes/order_items.yml) | The definitions: revenue, profit, return rate |
-| 2 | [`cube/model/views/customers.yml`](cube/model/views/customers.yml) | The access rules for each group |
-| 3 | [`cube/cube.py`](cube/cube.py) | How Cube reads the groups from the token |
-| 4 | [`shared/cube_client.py`](shared/cube_client.py) | The demo users, the token and the call to Cube |
-| 5 | [`agents/semantic_agent/agent.py`](agents/semantic_agent/agent.py) | The agent and its two tools |
-| 6 | [`agents/sql_agent/agent.py`](agents/sql_agent/agent.py) | The agent for comparison |
+> Who are the five best customers, including their email and profit?
 
-Other folders: `infra/` creates the Google Cloud resources, `tests/` checks the numbers and
-the access rules, and `evals/` compares the agents.
+| User | Accessible customers | Email | Profit |
+| --- | --- | --- | --- |
+| Finance director | All countries | Masked (`***`) | Visible |
+| Support agent | All countries | Visible | Denied |
+| France manager | France only | Masked (`***`) | Denied |
+| User without a group | None | Denied | Denied |
 
-The notebook [`notebooks/walkthrough.ipynb`](notebooks/walkthrough.ipynb) shows the main code and
-its results, in the order of the article. You can read it on GitHub without an installation.
+These permissions are enforced by Cube, not by the LLM. A denied member causes the query to be rejected; the agent must issue another request using authorized members only. See [the governance guide](docs/02_governance.md) for the policies and their limitations.
+
+### Code Structure
+
+```
+cube/
+├── cube.py                       # Maps the security context to user groups
+└── model/
+    ├── cubes/                    # Private cubes, measures, dimensions, and joins
+    └── views/                    # Business-facing views and access policies
+agents/
+├── semantic_agent/agent.py       # ADK agent connected to Cube
+└── sql_agent/agent.py            # Both Text-to-SQL configurations
+shared/
+└── cube_client.py                # Demo identities, signed JWTs, and REST client
+notebooks/
+└── walkthrough.ipynb             # Guided implementation and saved results
+infra/                            # Google Cloud provisioning and cleanup
+tests/                            # Metric and access policy checks
+evals/                            # Benchmark questions, reference SQL, and results
+docs/                             # Setup and governance guides
+docker-compose.yml                # Cube Core, Cube Store, and refresh worker
+```
+
+## How to Use This Repository?
+
+### Requirements
+
+- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- Docker with Docker Compose
+- A Google Cloud project with billing enabled and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
+- A [Gemini API key](https://aistudio.google.com/apikey)
+
+BigQuery queries, storage and Gemini calls can incur charges. Use a dedicated Google Cloud project and configure budget alerts.
+
+### Installation
+
+```bash
+git clone https://github.com/linafaik08/cube-adk-semantic-agent.git
+cd cube-adk-semantic-agent
+
+# Install Python dependencies and create the environment.
+uv sync
+
+# Configure the Google Cloud project, Cube secret and Gemini API key.
+cp .env.example .env
+```
+
+### Setup
+
+1. Follow [the Google Cloud setup guide](docs/01_gcp_setup.md) to authenticate, configure `.env` and prepare the BigQuery dataset.
+2. Run the provisioning script to copy the data and configure the read-only service accounts.
+3. Start Cube using the governed Docker Compose profile.
+
+```bash
+./infra/setup_gcp.sh
+docker compose --profile governed up -d
+```
+
+Allow the refresh worker time to build its first pre-aggregations, then run the checks:
+
+```bash
+uv run pytest
+```
+
+The `dev` profile provides access to the Cube playground but does not check tokens. Use the `governed` profile for access-control tests, the agent demo and the evaluation.
+
+### Running the Project
+
+**Notebook (recommended):** Open [`notebooks/walkthrough.ipynb`](notebooks/walkthrough.ipynb) to explore the semantic model, access policies, pre-aggregations and the agent step by step. The saved notebook results can also be viewed directly on GitHub.
+
+**Interactive demo (ADK web interface):**
+
+```bash
+uv run adk web agents
+```
+
+In a second terminal, create a session with the France manager persona:
+
+```bash
+curl -X POST http://localhost:8000/apps/semantic_agent/users/user/sessions/france \
+  -H "Content-Type: application/json" \
+  -d '{"user_id": "france_manager"}'
+```
+
+Open [the ADK interface for this session](http://localhost:8000/dev-ui/?app=semantic_agent&session=france&userId=user) and ask:
+
+- What was the average order value in Germany in Q3 2026?
+- Who are the five best customers, including their email and profit?
+- Show the total revenue across all countries.
+
+Create separate sessions with `finance_director` or `support_agent` as the `user_id` in the session state to observe how access permissions change the answers. The ADK UI's **New Session** button does not initialize a demo identity, so a new session defaults to no access.
+
+### Evaluating the Agents
+
+The accuracy evaluation includes 15 questions (10 covered by the semantic model and 5 outside its scope), each repeated five times per agent. Two questions were adapted from [Spider 2.0-Lite](https://github.com/xlang-ai/Spider2); the remaining questions and governance scenarios are project-specific. Answers are compared with reference SQL results.
+
+A separate governance evaluation runs 10 scenarios five times against the Semantic Layer Agent, checking selected tool outputs and final responses for unauthorized content and clear communication of restrictions.
+
+```bash
+# Run the three-agent accuracy comparison.
+uv run python -m evals.run_comparison --part accuracy --runs 5
+
+# Evaluate the Semantic Layer Agent's governance behavior.
+uv run python -m evals.run_comparison --part governance --runs 5
+```
+
+See [`evals/README.md`](evals/README.md) for the grading criteria, question selection, and options to run a subset of the benchmark.
 
 ## Results
 
-We asked 15 questions to three agents, 5 times each. The semantic layer contains the data for
-10 questions. The table shows the number of correct answers.
+The following results come from the recorded benchmark runs.
 
-| Agent | In the semantic layer (10) | Not in the semantic layer (5) |
-|---|---|---|
-| `semantic_agent` | 50 of 50 | Declined 25 of 25, as expected |
-| `sql_agent`, with the definitions from Cube | 50 of 50 | 20 of 25 |
-| `sql_agent_no_definitions` | 27 of 50 | 25 of 25 |
+| Agent | Covered questions (50 runs) | Uncovered questions (25 runs) | Median latency* | Median tokens* |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline Text-to-SQL | 27 correct (54%) | 25 correct | 61 s | 64,300 |
+| Context-Enriched Text-to-SQL | 50 correct (100%) | 20 correct | 41 s | 40,100 |
+| Semantic Layer | 50 correct (100%) | 25 expected refusals | 16 s | 8,800 |
 
-- **Accuracy:** the definitions make the difference, not the method. Without them, the SQL is
-  valid, but the agent uses other rules. For example, it counts cancelled orders.
-- **A definition can cause an error:** the 5 wrong answers of `sql_agent` are for one question.
-  It used the date of the item from the definitions. The reference uses the date of the order.
-- **Cost:** for the 10 questions in the semantic layer, `semantic_agent` used a median of 16 seconds
-  and 8,800 tokens. `sql_agent` used 41 seconds and 40,100 tokens. Without the definitions, the
-  SQL agent used 61 seconds and 64,300 tokens.
-- **Governance:** 10 access cases, 5 times each, gave no leak. This is a small test, not a proof.
+*Latency and token consumption are reported for covered questions only.*
 
-## Quick start
+The results suggest that providing relevant business definitions is critical for accuracy. The context-enriched SQL agent and semantic agent achieved the same accuracy on covered questions, while delegating SQL generation to Cube reduced latency and token consumption in this experiment.
 
-You need Docker, [uv](https://docs.astral.sh/uv/), a Google Cloud project and a Gemini API key.
+The trade-off is coverage: the semantic agent cannot answer questions outside the modeled business concepts, whereas SQL agents can explore the underlying tables. The governance evaluation observed no leaks across the 50 tested scenarios; this limited test is not a comprehensive security audit or a comparison against identically governed SQL agents.
 
-1. Set up Google Cloud and the `.env` file: [`docs/01_gcp_setup.md`](docs/01_gcp_setup.md).
-   Also set `GOOGLE_API_KEY` in `.env`.
-2. Start Cube and run the tests. Wait about one minute after the first start.
+## Key Features Demonstrated
 
-   ```bash
-   uv sync
-   docker compose --profile governed up -d
-   uv run pytest
-   ```
+- **Semantic modeling:** private cubes, reusable measures, joined dimensions and business-facing views.
+- **Centralized governance:** row-level and member-level security, masking and signed user identity.
+- **ADK integration:** dynamic metric discovery and semantic queries through two REST-backed tools.
+- **Pre-aggregations:** reusable daily revenue summaries served through Cube Store.
+- **Controlled comparison:** three agent configurations, a fixed data snapshot and reference SQL grading.
 
-3. Start the agents.
+## Production Considerations
 
-   ```bash
-   uv run adk web agents
-   ```
+The application simulates users and does not implement a production login. A production system must derive session identity from trusted authentication and prevent clients from changing it. BigQuery IAM must also prevent unauthorized direct access to the warehouse, where Cube's rules do not apply.
 
-4. In a second terminal, create a session for one user. The demo has no login page.
+Query results sent to the LLM provider may contain sensitive data. The agent's access note is informational, not a security control, and must stay consistent with the access policies. See [the governance guide](docs/02_governance.md) for further details.
 
-   ```bash
-   curl -X POST localhost:8000/apps/semantic_agent/users/user/sessions/france \
-     -H "Content-Type: application/json" -d '{"user_id": "france_manager"}'
-   ```
+### Cleanup
 
-5. Open <http://localhost:8000/dev-ui/?app=semantic_agent&session=france&userId=user>
-   and ask a question. The other users are in `shared/cube_client.py`.
-   Do not use the "New Session" button. It creates a session without a user,
-   and the agent then has no access to the data.
+```bash
+# Stop the local Cube services.
+docker compose --profile governed down
 
-To stop Cube: `docker compose --profile governed down`.
+# Remove the provisioned Google Cloud resources when no longer needed.
+./infra/teardown_gcp.sh
+```
 
-## Limits
+## Resources
 
-- **The demo does not check who you are.** You select a user without a password. The demo
-  shows that a message cannot change the access rules. In production, use a real login.
-- **Cube does not protect BigQuery.** A person with direct access to BigQuery does not use
-  the Cube rules. Control this access with Google Cloud permissions.
-- **Cube answers only what is in the model.** For other questions, the agent says that it
-  cannot answer.
-- **Your numbers can be different.** Your copy of the public dataset can be more recent.
-
-## More information
-
-- [Governance: users, masks and access rules](docs/02_governance.md)
-- [Notebook: the main code and its results](notebooks/walkthrough.ipynb)
-- [Evaluation: questions, grades and commands](evals/README.md)
+- **Cube:** https://cube.dev/
+- **Google ADK:** https://google.github.io/adk-docs/
+- **BigQuery:** https://cloud.google.com/bigquery/docs
+- **Spider 2.0:** https://github.com/xlang-ai/Spider2
+- **The AI Practitioner:** https://aipractitioner.substack.com/
