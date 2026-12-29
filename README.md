@@ -33,19 +33,31 @@ Three agent configurations use the same Gemini model and the same BigQuery datas
 | **Semantic Layer Agent** (`semantic_agent`) | Measures, dimensions and descriptions discovered through Cube | Cube generates SQL and enforces business definitions and access policies |
 
 ```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
 flowchart TB
-    glossary["Shared business definitions from Cube"]
-    schema["BigQuery schema"] --> baseline["Baseline Text-to-SQL Agent"]
-    schema --> enriched["Context-Enriched Text-to-SQL Agent"]
+    glossary["Shared business<br/>definitions from Cube"]
+    schema["BigQuery<br/>schema"]
+    baseline["Baseline<br/>Text-to-SQL Agent"]
+    enriched["Context-Enriched<br/>Text-to-SQL Agent"]
+    meta["Semantic metadata<br/>/meta"]
+    semantic["Semantic Layer<br/>Agent"]
+    tools["ADK<br/>BigQueryToolset"]
+    cube["Cube Core<br/>Measures and joins<br/>Access policies"]
+    bq[("BigQuery<br/>thelook_frozen")]
+    store[("Cube Store<br/>Pre-aggregations")]
+
+    schema --> baseline
+    schema --> enriched
     glossary --> enriched
-    glossary --> meta["Semantic metadata — /meta"]
-    meta --> semantic["Semantic Layer Agent"]
-    baseline -->|LLM-generated SQL| tools["ADK BigQueryToolset"]
-    enriched -->|LLM-generated SQL| tools
-    semantic -->|"Semantic query + signed JWT"| cube["Cube Core: measures, joins, access policies"]
-    tools --> bq[("BigQuery — thelook_frozen")]
-    cube -->|Generated SQL when needed| bq
-    cube --> store[("Cube Store — pre-aggregations")]
+    glossary --> meta
+    meta --> semantic
+    baseline -->|SQL| tools
+    enriched -->|SQL| tools
+    semantic -->|Query + JWT| cube
+    tools --> bq
+    cube -->|SQL if needed| bq
+    cube --> store
+
     style glossary fill:#eaf6f0,stroke:#83b79e,color:#21664a
     style cube fill:#f5f2fb,stroke:#b4a2d9,color:#6550a5
 ```
